@@ -34,6 +34,18 @@ REQUEST_TIMEOUT_SECONDS = 15
 POLL_LIMIT_SECONDS = 120
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """NOTIFY never redirects these routes: a redirect came from something else, and
+    the API key must not follow it there. urlopen would follow it and send the
+    Authorization header along, to whatever host the redirect names."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None  # a 3xx then comes back as an HTTPError: an answer, not followed
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def call(method, path, body=None, idempotency_key=None, timeout=REQUEST_TIMEOUT_SECONDS):
     """Returns (status, data). data is the JSON body, or None when the body is not
     JSON (a proxy's error page, say). status is 0 when no answer came at all."""
@@ -51,14 +63,14 @@ def call(method, path, body=None, idempotency_key=None, timeout=REQUEST_TIMEOUT_
         try:
             request = urllib.request.Request(BASE_URL + path, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(request, timeout=timeout) as response:
+                with OPENER.open(request, timeout=timeout) as response:
                     result["answer"] = response.status, response.read()
-            except urllib.error.HTTPError as error:  # 4xx and 5xx are answers too
+            except urllib.error.HTTPError as error:  # 3xx, 4xx and 5xx are answers too
                 result["answer"] = error.code, error.read()
         except (ValueError, OSError, http.client.HTTPException) as error:  # handled below
             result["error"] = error
 
-    # urlopen's timeout starts again with every byte that arrives, so a server that
+    # The opener's timeout starts again with every byte that arrives, so a server that
     # sends its answer one byte at a time could hold it for good. Run the request in
     # a thread and stop waiting for it at the time limit.
     thread = threading.Thread(target=send, daemon=True)
@@ -204,7 +216,12 @@ def main():
     if message["status"] == "delivered":
         print("Delivered.")
     elif message["status"] in ("undeliverable", "failed"):
-        sys.exit(f"Not delivered: {message['error']['code']}: {message['error']['message']}")
+        # `error` is not a required field, so read it with care.
+        error = message.get("error") or {}
+        sys.exit(
+            f"Not delivered: {error.get('code') or 'no error given'}: "
+            f"{error.get('message') or 'no error given'}"
+        )
     elif message["status"] == "unknown":
         sys.exit("Unknown: the SMS may or may not have been sent. Do not send it again automatically.")
     else:

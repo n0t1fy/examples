@@ -62,6 +62,11 @@ async function call(method, path, { body, idempotencyKey, timeoutMs = REQUEST_TI
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
+      // NOTIFY never redirects these routes: a redirect came from something else.
+      // fetch would follow it, sending the number and the code to whatever host it
+      // names and taking that host's answer for NOTIFY's. "manual" hands back the
+      // 3xx itself, an answer like any other.
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     status = response.status;
@@ -164,7 +169,11 @@ switch (message.status) {
     break;
   case "undeliverable":
   case "failed":
-    stop(`Not delivered: ${message.error.code}: ${message.error.message}`);
+    // `error` is not a required field, so read it with care.
+    stop(
+      `Not delivered: ${message.error?.code ?? "no error given"}: ` +
+        `${message.error?.message ?? "no error given"}`,
+    );
     break;
   case "unknown":
     stop("Unknown: the SMS may or may not have been sent. Do not send it again automatically.");

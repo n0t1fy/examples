@@ -163,7 +163,8 @@ done
 case "$STATE" in
   delivered) echo "Delivered." ;;
   undeliverable | failed)
-    echo "Not delivered: $(printf '%s' "$MESSAGE" | jq -r '"\(.error.code): \(.error.message)"')" >&2
+    # `error` is not a required field, so read it with care.
+    echo "Not delivered: $(printf '%s' "$MESSAGE" | jq -r '"\(.error.code // "no error given"): \(.error.message // "no error given")"')" >&2
     exit 1 ;;
   unknown)
     echo "Unknown: the SMS may or may not have been sent. Do not send it again automatically." >&2
